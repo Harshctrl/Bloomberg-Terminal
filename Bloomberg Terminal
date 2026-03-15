@@ -1,0 +1,953 @@
+import { useState, useEffect, useRef, useCallback } from "react";
+import {
+  LineChart, Line, AreaChart, Area, BarChart, Bar,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+  ScatterChart, Scatter, ReferenceLine
+} from "recharts";
+
+// ─── Simulation Helpers ───────────────────────────────────────────────────────
+const rand = (min, max) => Math.random() * (max - min) + min;
+const fmt = (n, d = 2) => n.toFixed(d);
+const fmtPct = (n) => `${n >= 0 ? "+" : ""}${fmt(n)}%`;
+const fmtNum = (n) => n >= 1e9 ? `${fmt(n / 1e9, 1)}B` : n >= 1e6 ? `${fmt(n / 1e6, 1)}M` : fmt(n, 0);
+
+const generateSeries = (base, count, vol = 0.008) => {
+  let v = base;
+  return Array.from({ length: count }, (_, i) => {
+    v = v * (1 + (Math.random() - 0.5) * vol);
+    return { t: i, v: parseFloat(v.toFixed(2)) };
+  });
+};
+
+const initEquities = () => [
+  { ticker: "AAPL", name: "Apple Inc.", price: 213.45, chg: 2.31, pct: 1.09, vol: 52_300_000, mktcap: 3.28e12, pe: 32.1, sector: "Tech" },
+  { ticker: "MSFT", name: "Microsoft Corp.", price: 421.18, chg: -1.85, pct: -0.44, vol: 18_400_000, mktcap: 3.13e12, pe: 35.6, sector: "Tech" },
+  { ticker: "NVDA", name: "NVIDIA Corp.", price: 875.62, chg: 18.43, pct: 2.15, vol: 41_200_000, mktcap: 2.16e12, pe: 68.2, sector: "Semi" },
+  { ticker: "JPM",  name: "JPMorgan Chase", price: 198.34, chg: -0.92, pct: -0.46, vol: 9_800_000, mktcap: 570e9, pe: 11.8, sector: "Finance" },
+  { ticker: "TSLA", name: "Tesla Inc.", price: 241.73, chg: 7.12, pct: 3.03, vol: 98_100_000, mktcap: 770e9, pe: 58.4, sector: "Auto" },
+  { ticker: "AMZN", name: "Amazon.com Inc.", price: 185.67, chg: 1.24, pct: 0.67, vol: 22_600_000, mktcap: 1.94e12, pe: 42.3, sector: "Tech" },
+  { ticker: "GOOGL", name: "Alphabet Inc.", price: 173.82, chg: -2.14, pct: -1.22, vol: 19_700_000, mktcap: 2.18e12, pe: 24.7, sector: "Tech" },
+  { ticker: "META", name: "Meta Platforms", price: 512.39, chg: 9.87, pct: 1.97, vol: 13_500_000, mktcap: 1.31e12, pe: 26.8, sector: "Tech" },
+  { ticker: "BRK.B", name: "Berkshire Hath.", price: 410.55, chg: 0.31, pct: 0.08, vol: 4_200_000, mktcap: 895e9, pe: 21.4, sector: "Finance" },
+  { ticker: "UNH",  name: "UnitedHealth Grp", price: 524.18, chg: -4.32, pct: -0.82, vol: 3_100_000, mktcap: 483e9, pe: 19.6, sector: "Health" },
+];
+
+const initIndices = () => [
+  { name: "S&P 500",   value: 5247.60, chg: 18.4, pct: 0.35, series: generateSeries(5200, 60, 0.003) },
+  { name: "NASDAQ",    value: 16431.25, chg: -42.1, pct: -0.26, series: generateSeries(16500, 60, 0.004) },
+  { name: "DOW",       value: 39118.86, chg: 87.3, pct: 0.22, series: generateSeries(39000, 60, 0.002) },
+  { name: "VIX",       value: 18.43, chg: -0.82, pct: -4.26, series: generateSeries(19, 60, 0.015) },
+  { name: "RUSSELL 2K",value: 2083.14, chg: 12.6, pct: 0.61, series: generateSeries(2070, 60, 0.005) },
+];
+
+const initFX = () => [
+  { pair: "EUR/USD", bid: 1.0842, ask: 1.0844, chg: 0.0012, pct: 0.11 },
+  { pair: "GBP/USD", bid: 1.2631, ask: 1.2633, chg: -0.0031, pct: -0.25 },
+  { pair: "USD/JPY", bid: 151.82, ask: 151.84, chg: 0.43, pct: 0.28 },
+  { pair: "USD/CHF", bid: 0.9012, ask: 0.9014, chg: -0.0008, pct: -0.09 },
+  { pair: "AUD/USD", bid: 0.6541, ask: 0.6543, chg: 0.0021, pct: 0.32 },
+  { pair: "USD/CAD", bid: 1.3612, ask: 1.3614, chg: -0.0014, pct: -0.10 },
+  { pair: "USD/CNY", bid: 7.2341, ask: 7.2345, chg: 0.0210, pct: 0.29 },
+  { pair: "XAU/USD", bid: 2318.40, ask: 2319.20, chg: 12.30, pct: 0.53 },
+];
+
+const initBonds = () => [
+  { name: "US 2Y",   yield: 4.891, chg: -0.031, price: 99.12 },
+  { name: "US 5Y",   yield: 4.612, chg: -0.018, price: 97.84 },
+  { name: "US 10Y",  yield: 4.434, chg: -0.012, price: 96.31 },
+  { name: "US 30Y",  yield: 4.582, chg:  0.008, price: 92.14 },
+  { name: "GER 10Y", yield: 2.512, chg: -0.024, price: 98.72 },
+  { name: "JPN 10Y", yield: 0.891, chg:  0.012, price: 99.41 },
+  { name: "UK 10Y",  yield: 4.218, chg: -0.015, price: 97.23 },
+  { name: "IG Corp", yield: 5.312, chg:  0.021, price: 94.81 },
+];
+
+const initCryptos = () => [
+  { ticker: "BTC",  name: "Bitcoin",   price: 67341.28, chg: 1842.3, pct: 2.81, vol24h: 38.2e9 },
+  { ticker: "ETH",  name: "Ethereum",  price: 3512.84,  chg: -42.1, pct: -1.18, vol24h: 18.1e9 },
+  { ticker: "SOL",  name: "Solana",    price: 182.41,   chg: 8.34, pct: 4.79, vol24h: 4.2e9 },
+  { ticker: "BNB",  name: "BNB",       price: 412.38,   chg: -3.12, pct: -0.75, vol24h: 2.1e9 },
+  { ticker: "XRP",  name: "Ripple",    price: 0.5843,   chg: 0.021, pct: 3.73, vol24h: 1.8e9 },
+];
+
+const NEWS_ITEMS = [
+  { time: "08:42", source: "Reuters", headline: "Fed officials signal patience on rate cuts as inflation persists above 2% target", sentiment: "NEG", impact: "HIGH" },
+  { time: "08:31", source: "Bloomberg", headline: "NVIDIA Q1 earnings crush estimates; data center revenue surges 427% YoY", sentiment: "POS", impact: "HIGH" },
+  { time: "08:19", source: "WSJ", headline: "Chinese EV imports face new EU tariffs up to 35%, trade war fears escalate", sentiment: "NEG", impact: "MED" },
+  { time: "08:07", source: "FT", headline: "UK inflation falls to 3.2% in March, boosting BOE rate cut expectations for June", sentiment: "POS", impact: "MED" },
+  { time: "07:54", source: "CNBC", headline: "Apple Vision Pro sales disappoint; company shifts focus to consumer AR glasses", sentiment: "NEG", impact: "MED" },
+  { time: "07:41", source: "Barrons", headline: "JPMorgan raises S&P 500 year-end target to 5,800 citing AI productivity tailwind", sentiment: "POS", impact: "MED" },
+  { time: "07:28", source: "Reuters", headline: "OPEC+ extends production cuts through Q3, oil prices spike 2.1% in Asian session", sentiment: "NEU", impact: "MED" },
+  { time: "07:15", source: "Bloomberg", headline: "Microsoft and OpenAI announce GPT-5 enterprise deployment; shares rally pre-market", sentiment: "POS", impact: "HIGH" },
+];
+
+const YIELD_CURVE = [
+  { label: "1M", yield: 5.31 }, { label: "3M", yield: 5.28 },
+  { label: "6M", yield: 5.18 }, { label: "1Y", yield: 5.01 },
+  { label: "2Y", yield: 4.89 }, { label: "3Y", yield: 4.72 },
+  { label: "5Y", yield: 4.61 }, { label: "7Y", yield: 4.55 },
+  { label: "10Y", yield: 4.43 }, { label: "20Y", yield: 4.61 },
+  { label: "30Y", yield: 4.58 },
+];
+
+const SECTOR_PERF = [
+  { name: "Tech", pct: 2.14 }, { name: "Energy", pct: 1.82 },
+  { name: "Comm", pct: 0.91 }, { name: "Utilities", pct: 0.44 },
+  { name: "Indust", pct: 0.21 }, { name: "Materials", pct: -0.12 },
+  { name: "Health", pct: -0.34 }, { name: "Finance", pct: -0.51 },
+  { name: "Staples", pct: -0.73 }, { name: "RE", pct: -1.24 },
+  { name: "Disc", pct: -1.61 },
+];
+
+const AI_RESPONSES = {
+  default: "QUANTUM TERMINAL AI — Powered by advanced financial NLP. Query any ticker, macro concept, or market dynamic.",
+  help: "Available commands:\n• EQUITY <ticker> — Deep dive analysis\n• BOND <cusip/name> — Fixed income analytics\n• FX <pair> — Currency analysis\n• MACRO <indicator> — Economic deep dive\n• PORT <name> — Portfolio risk analysis\n• NEWS <topic> — Sentiment scan\n• SCREEN — Factor screening\n• VaR — Portfolio risk metrics\n• STRAT — AI strategy builder",
+  aapl: "▸ AAPL DEEP ANALYSIS\n\nTechnical: RSI 58.3 (neutral), MACD bullish crossover detected. Price above 50/200 DMA. Resistance at $218.40.\n\nFundamental: P/E 32.1x vs sector 28.4x. Forward P/E 29.8x. Revenue growth 8.1% YoY. Services segment now 25% of revenue, 72% gross margin.\n\nAI Signal: ACCUMULATE. iPhone 16 supercycle positioning + Vision Pro optionality. Options market implying 12.4% 30-day move. Institutional buying detected in dark pools (+$2.3B last 5 days).\n\nRisk: China revenue exposure 19%, FX headwinds, antitrust pressure.",
+  nvda: "▸ NVDA DEEP ANALYSIS\n\nTechnical: Parabolic advance. RSI 74.2 (overbought territory). Bollinger Band upper breach. Support at $842.\n\nFundamental: Revenue +265% YoY. Data center $22.6B (+427%). Gross margin 78.4% — exceptional. H100/H200 backlog 12+ months.\n\nAI Signal: AI infrastructure supercycle beneficiary. Microsoft, Google, Amazon all increasing NVDA capex. Blackwell architecture demand exceeding supply. PT: $1,050.\n\nRisk: Valuation stretched at 68x P/E. China export restrictions. AMD/Intel competition lagging but intensifying.",
+  macro: "▸ MACRO ENVIRONMENT SCAN\n\nUS Economy: GDP 2.1% Q1 (above trend). Unemployment 3.9%. CPI 3.4% (sticky). PCE 2.7%. Fed Funds 5.25-5.50%.\n\nFed Outlook: Market pricing 2 cuts in 2024 (down from 6 in January). First cut probability: June 18% → September 58%. Higher for longer narrative dominant.\n\nGlobal: ECB likely to cut June ahead of Fed (first time in history). BOJ tightening carefully. PBOC easing — China stimulus risk.\n\nAI Signal: Macro regime = Late cycle. Favor quality/value over growth. Duration risk elevated. Commodities as inflation hedge. Credit spreads tight — watch for widening.",
+  var: "▸ PORTFOLIO VALUE AT RISK\n\n95% VaR (1-day): -$847,230 (-2.14%)\n99% VaR (1-day): -$1,412,800 (-3.57%)\n95% CVaR (Expected Shortfall): -$1,124,500\n\nStress Tests:\n• 2008 GFC scenario: -$8.2M (-20.7%)\n• 2020 COVID crash: -$6.1M (-15.4%)\n• 2022 rate shock: -$4.8M (-12.1%)\n• Equity -20% scenario: -$5.4M (-13.6%)\n\nConcentration Risk: Tech 41.2% (HIGH). Reduce to <30% recommended.\nCorrelation: Portfolio β = 1.24 vs S&P 500. High systemic exposure.",
+  screen: "▸ AI FACTOR SCREEN — TODAY'S SIGNALS\n\nMOMENTUM (3M) LEADERS:\n• SMCI +187% | NVDA +214% | ARM +89%\n\nVALUE OPPORTUNITIES (P/E <15, ROE >20%):\n• JPM 11.8x | BAC 12.1x | C 9.4x\n\nQUALITY GROWTH (FCF Yield >5%, Growth >15%):\n• MSFT | GOOGL | META\n\nAI ALPHA SIGNALS (anomaly detection):\n• Unusual options activity: TSLA (put/call 0.31, bullish)\n• Dark pool accumulation: AMD (+$890M 3-day)\n• Short squeeze candidates: CVNA 42% SI, GME 28% SI\n\nSUPERTREND: AI infrastructure buildout cycle — NVDA, AMD, AVGO, ANET",
+};
+
+const getAIResponse = (cmd) => {
+  const c = cmd.toLowerCase().trim();
+  if (c.includes("aapl") || c.includes("apple")) return AI_RESPONSES.aapl;
+  if (c.includes("nvda") || c.includes("nvidia")) return AI_RESPONSES.nvda;
+  if (c.includes("macro") || c.includes("fed") || c.includes("gdp")) return AI_RESPONSES.macro;
+  if (c.includes("var") || c.includes("risk") || c.includes("portfolio")) return AI_RESPONSES.var;
+  if (c.includes("screen") || c.includes("strat")) return AI_RESPONSES.screen;
+  if (c.includes("help")) return AI_RESPONSES.help;
+  return `▸ ANALYZING: "${cmd.toUpperCase()}"\n\nQuantum AI processing your query across 47 data sources...\n\nNo exact match found. Try: EQUITY AAPL | EQUITY NVDA | MACRO | VAR | SCREEN\n\nType HELP for full command list.`;
+};
+
+// ─── Subcomponents ────────────────────────────────────────────────────────────
+const Pill = ({ val }) => (
+  <span style={{ color: val >= 0 ? "#00e676" : "#ff4f6a", fontWeight: 600 }}>
+    {val >= 0 ? "▲" : "▼"} {Math.abs(val).toFixed(2)}%
+  </span>
+);
+
+const MiniChart = ({ data, color, height = 40 }) => (
+  <ResponsiveContainer width="100%" height={height}>
+    <AreaChart data={data} margin={{ top: 2, right: 0, bottom: 0, left: 0 }}>
+      <defs>
+        <linearGradient id={`g${color.replace("#","")}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="5%" stopColor={color} stopOpacity={0.3} />
+          <stop offset="95%" stopColor={color} stopOpacity={0} />
+        </linearGradient>
+      </defs>
+      <Area type="monotone" dataKey="v" stroke={color} strokeWidth={1.5}
+        fill={`url(#g${color.replace("#","")})`} dot={false} />
+    </AreaChart>
+  </ResponsiveContainer>
+);
+
+// ─── MAIN APP ─────────────────────────────────────────────────────────────────
+export default function QuantumTerminal() {
+  const [tab, setTab] = useState("MARKETS");
+  const [equities, setEquities] = useState(initEquities);
+  const [indices, setIndices] = useState(initIndices);
+  const [fx, setFX] = useState(initFX);
+  const [bonds] = useState(initBonds);
+  const [cryptos, setCryptos] = useState(initCryptos);
+  const [tickerTime, setTickerTime] = useState(new Date());
+  const [cmdInput, setCmdInput] = useState("");
+  const [cmdHistory, setCmdHistory] = useState([
+    { cmd: "WELCOME", res: "QUANTUM TERMINAL v4.2 — Institutional Financial Intelligence Platform\nConnected to 847 live data feeds | Latency: 0.3ms | Status: ALL SYSTEMS NOMINAL\n\nType HELP for command reference or enter any ticker/command above." }
+  ]);
+  const [selectedEquity, setSelectedEquity] = useState(null);
+  const [equityChart, setEquityChart] = useState([]);
+  const [cmdLoading, setCmdLoading] = useState(false);
+  const cmdRef = useRef(null);
+  const termRef = useRef(null);
+
+  // Live data simulation
+  useEffect(() => {
+    const iv = setInterval(() => {
+      setEquities(prev => prev.map(eq => {
+        const delta = eq.price * (Math.random() - 0.499) * 0.002;
+        const newPrice = +(eq.price + delta).toFixed(2);
+        const newChg = +(eq.chg + delta).toFixed(2);
+        const newPct = +((newChg / (eq.price - eq.chg)) * 100).toFixed(2);
+        return { ...eq, price: newPrice, chg: newChg, pct: newPct };
+      }));
+      setIndices(prev => prev.map(idx => {
+        const delta = idx.value * (Math.random() - 0.499) * 0.0008;
+        const newVal = +(idx.value + delta).toFixed(2);
+        const newChg = +(idx.chg + delta).toFixed(2);
+        const newPct = +((newChg / (idx.value - idx.chg)) * 100).toFixed(2);
+        const newSeries = [...idx.series.slice(1), { t: idx.series.length, v: newVal }];
+        return { ...idx, value: newVal, chg: newChg, pct: newPct, series: newSeries };
+      }));
+      setFX(prev => prev.map(f => {
+        const delta = (Math.random() - 0.499) * 0.0008;
+        return { ...f, bid: +(f.bid + delta * f.bid * 0.001).toFixed(4), ask: +(f.ask + delta * f.ask * 0.001).toFixed(4) };
+      }));
+      setCryptos(prev => prev.map(c => {
+        const delta = c.price * (Math.random() - 0.498) * 0.003;
+        return { ...c, price: +(c.price + delta).toFixed(2) };
+      }));
+      setTickerTime(new Date());
+    }, 1200);
+    return () => clearInterval(iv);
+  }, []);
+
+  const handleEquitySelect = useCallback((eq) => {
+    setSelectedEquity(eq);
+    setEquityChart(generateSeries(eq.price * 0.88, 120, 0.007));
+  }, []);
+
+  const handleCmd = useCallback(() => {
+    if (!cmdInput.trim()) return;
+    setCmdLoading(true);
+    const cmd = cmdInput.trim();
+    setCmdInput("");
+    setTimeout(() => {
+      const res = getAIResponse(cmd);
+      setCmdHistory(h => [...h, { cmd, res }]);
+      setCmdLoading(false);
+      setTimeout(() => {
+        if (termRef.current) termRef.current.scrollTop = termRef.current.scrollHeight;
+      }, 50);
+    }, 600);
+  }, [cmdInput]);
+
+  const TABS = ["MARKETS", "EQUITIES", "FX / FI", "CRYPTO", "PORTFOLIO", "MACRO", "AI TERMINAL", "NEWS"];
+
+  const s = {
+    root: {
+      background: "#080c10",
+      color: "#c8cdd4",
+      fontFamily: "'JetBrains Mono', 'Fira Code', 'Courier New', monospace",
+      fontSize: 12,
+      height: "100vh",
+      display: "flex",
+      flexDirection: "column",
+      overflow: "hidden",
+      userSelect: "none",
+    },
+    topBar: {
+      background: "#0d1117",
+      borderBottom: "1px solid #1a2332",
+      padding: "6px 16px",
+      display: "flex",
+      alignItems: "center",
+      gap: 20,
+      flexShrink: 0,
+    },
+    logo: {
+      color: "#f0a500",
+      fontWeight: 800,
+      fontSize: 15,
+      letterSpacing: "0.12em",
+      fontFamily: "'JetBrains Mono', monospace",
+    },
+    statusDot: { width: 7, height: 7, borderRadius: "50%", background: "#00e676", boxShadow: "0 0 8px #00e676", flexShrink: 0 },
+    tickerBar: {
+      background: "#060a0e",
+      borderBottom: "1px solid #1a2332",
+      padding: "4px 0",
+      display: "flex",
+      gap: 28,
+      overflowX: "auto",
+      flexShrink: 0,
+      paddingLeft: 16,
+    },
+    tickerItem: { display: "flex", alignItems: "center", gap: 8, whiteSpace: "nowrap" },
+    tabBar: {
+      background: "#0a0f16",
+      borderBottom: "2px solid #1a2332",
+      display: "flex",
+      gap: 0,
+      flexShrink: 0,
+    },
+    tab: (active) => ({
+      padding: "8px 18px",
+      cursor: "pointer",
+      fontSize: 11,
+      letterSpacing: "0.08em",
+      fontWeight: active ? 700 : 400,
+      color: active ? "#f0a500" : "#566a7f",
+      borderBottom: active ? "2px solid #f0a500" : "2px solid transparent",
+      marginBottom: -2,
+      transition: "all 0.15s",
+      background: active ? "rgba(240,165,0,0.06)" : "transparent",
+    }),
+    main: { flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" },
+    grid2: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1, flex: 1, overflow: "hidden" },
+    grid3: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 1, flex: 1, overflow: "hidden" },
+    panel: {
+      background: "#0d1117",
+      border: "1px solid #1a2332",
+      display: "flex",
+      flexDirection: "column",
+      overflow: "hidden",
+    },
+    panelHead: {
+      background: "#111820",
+      padding: "6px 12px",
+      borderBottom: "1px solid #1a2332",
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      flexShrink: 0,
+    },
+    panelTitle: { color: "#f0a500", fontWeight: 700, fontSize: 11, letterSpacing: "0.1em" },
+    table: { width: "100%", borderCollapse: "collapse" },
+    th: { padding: "5px 10px", textAlign: "left", color: "#566a7f", fontSize: 10, borderBottom: "1px solid #1a2332", fontWeight: 600, letterSpacing: "0.06em" },
+    td: { padding: "5px 10px", borderBottom: "1px solid #0f1720", fontSize: 11 },
+    cmdBar: {
+      background: "#060a0e",
+      borderTop: "2px solid #f0a500",
+      padding: "8px 12px",
+      display: "flex",
+      alignItems: "center",
+      gap: 10,
+      flexShrink: 0,
+    },
+  };
+
+  const renderMarkets = () => (
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gridTemplateRows: "1fr 1fr", gap: 1, flex: 1, overflow: "hidden" }}>
+      {/* Indices */}
+      <div style={{ ...s.panel, gridRow: "1 / 2" }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ GLOBAL INDICES</span><span style={{ color: "#566a7f", fontSize: 10 }}>LIVE</span></div>
+        <div style={{ overflowY: "auto", flex: 1 }}>
+          {indices.map(idx => (
+            <div key={idx.name} style={{ display: "grid", gridTemplateColumns: "110px 1fr 100px 80px", alignItems: "center", padding: "6px 12px", borderBottom: "1px solid #0f1720" }}>
+              <span style={{ color: "#c8cdd4", fontWeight: 600, fontSize: 11 }}>{idx.name}</span>
+              <div style={{ height: 30 }}><MiniChart data={idx.series} color={idx.pct >= 0 ? "#00e676" : "#ff4f6a"} height={30} /></div>
+              <span style={{ color: "#e8edf2", fontSize: 12, fontWeight: 700, textAlign: "right" }}>{idx.value.toLocaleString()}</span>
+              <span style={{ textAlign: "right" }}><Pill val={idx.pct} /></span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Sector Heat */}
+      <div style={{ ...s.panel, gridRow: "1 / 2" }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ SECTOR PERFORMANCE</span><span style={{ color: "#566a7f", fontSize: 10 }}>TODAY</span></div>
+        <div style={{ flex: 1, padding: "8px", display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4, alignContent: "start" }}>
+          {SECTOR_PERF.map(sec => {
+            const intensity = Math.min(Math.abs(sec.pct) / 2.5, 1);
+            const bg = sec.pct >= 0
+              ? `rgba(0, 230, 118, ${0.08 + intensity * 0.3})`
+              : `rgba(255, 79, 106, ${0.08 + intensity * 0.3})`;
+            return (
+              <div key={sec.name} style={{ background: bg, border: `1px solid ${sec.pct >= 0 ? "rgba(0,230,118,0.3)" : "rgba(255,79,106,0.3)"}`, borderRadius: 4, padding: "8px 6px", textAlign: "center" }}>
+                <div style={{ fontSize: 10, color: "#8899aa", marginBottom: 3 }}>{sec.name}</div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: sec.pct >= 0 ? "#00e676" : "#ff4f6a" }}>{fmtPct(sec.pct)}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* FX Quick */}
+      <div style={{ ...s.panel, gridRow: "1 / 2" }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ FX RATES</span></div>
+        <div style={{ overflowY: "auto", flex: 1 }}>
+          <table style={s.table}>
+            <thead><tr><th style={s.th}>PAIR</th><th style={s.th}>BID</th><th style={s.th}>ASK</th><th style={s.th}>CHG%</th></tr></thead>
+            <tbody>{fx.slice(0, 6).map(f => (
+              <tr key={f.pair}>
+                <td style={{ ...s.td, color: "#f0a500", fontWeight: 700 }}>{f.pair}</td>
+                <td style={s.td}>{f.bid.toFixed(4)}</td>
+                <td style={s.td}>{f.ask.toFixed(4)}</td>
+                <td style={s.td}><Pill val={f.pct} /></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Yield Curve */}
+      <div style={{ ...s.panel, gridRow: "2 / 3", gridColumn: "1 / 3" }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ US TREASURY YIELD CURVE</span><span style={{ color: "#566a7f", fontSize: 10 }}>SPOT</span></div>
+        <div style={{ flex: 1, padding: "4px 8px 8px" }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={YIELD_CURVE} margin={{ top: 8, right: 20, bottom: 4, left: -10 }}>
+              <defs>
+                <linearGradient id="yieldGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#f0a500" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#f0a500" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1a2332" />
+              <XAxis dataKey="label" tick={{ fill: "#566a7f", fontSize: 10 }} />
+              <YAxis domain={[0, 6]} tick={{ fill: "#566a7f", fontSize: 10 }} tickFormatter={v => `${v}%`} />
+              <Tooltip contentStyle={{ background: "#111820", border: "1px solid #1a2332", borderRadius: 4, fontSize: 11 }} formatter={v => [`${v}%`, "Yield"]} />
+              <Area type="monotone" dataKey="yield" stroke="#f0a500" strokeWidth={2} fill="url(#yieldGrad)" dot={{ fill: "#f0a500", r: 3 }} />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      {/* News quick */}
+      <div style={{ ...s.panel, gridRow: "2 / 3" }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ BREAKING NEWS</span></div>
+        <div style={{ overflowY: "auto", flex: 1 }}>
+          {NEWS_ITEMS.slice(0, 5).map((n, i) => (
+            <div key={i} style={{ padding: "6px 12px", borderBottom: "1px solid #0f1720" }}>
+              <div style={{ display: "flex", gap: 8, marginBottom: 2 }}>
+                <span style={{ color: "#566a7f", fontSize: 10 }}>{n.time}</span>
+                <span style={{ color: "#f0a500", fontSize: 10, fontWeight: 700 }}>{n.source}</span>
+                <span style={{ fontSize: 9, padding: "1px 5px", borderRadius: 2, background: n.sentiment === "POS" ? "rgba(0,230,118,0.15)" : n.sentiment === "NEG" ? "rgba(255,79,106,0.15)" : "rgba(86,106,127,0.3)", color: n.sentiment === "POS" ? "#00e676" : n.sentiment === "NEG" ? "#ff4f6a" : "#8899aa" }}>{n.sentiment}</span>
+              </div>
+              <div style={{ color: "#9aaabb", fontSize: 10, lineHeight: 1.4 }}>{n.headline}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderEquities = () => (
+    <div style={{ display: "grid", gridTemplateColumns: selectedEquity ? "1fr 1.6fr" : "1fr", gap: 1, flex: 1, overflow: "hidden" }}>
+      <div style={{ ...s.panel }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ EQUITY WATCHLIST — GLOBAL</span></div>
+        <div style={{ overflowY: "auto", flex: 1 }}>
+          <table style={s.table}>
+            <thead><tr>
+              <th style={s.th}>TICKER</th><th style={s.th}>NAME</th>
+              <th style={{ ...s.th, textAlign: "right" }}>PRICE</th>
+              <th style={{ ...s.th, textAlign: "right" }}>CHG</th>
+              <th style={{ ...s.th, textAlign: "right" }}>%CHG</th>
+              <th style={{ ...s.th, textAlign: "right" }}>VOLUME</th>
+              <th style={{ ...s.th, textAlign: "right" }}>MKT CAP</th>
+              <th style={{ ...s.th, textAlign: "right" }}>P/E</th>
+            </tr></thead>
+            <tbody>{equities.map(eq => (
+              <tr key={eq.ticker} onClick={() => handleEquitySelect(eq)}
+                style={{ cursor: "pointer", background: selectedEquity?.ticker === eq.ticker ? "rgba(240,165,0,0.06)" : "transparent", transition: "background 0.1s" }}>
+                <td style={{ ...s.td, color: "#f0a500", fontWeight: 700 }}>{eq.ticker}</td>
+                <td style={{ ...s.td, color: "#8899aa" }}>{eq.name}</td>
+                <td style={{ ...s.td, textAlign: "right", color: "#e8edf2", fontWeight: 600 }}>{eq.price.toFixed(2)}</td>
+                <td style={{ ...s.td, textAlign: "right", color: eq.chg >= 0 ? "#00e676" : "#ff4f6a" }}>{eq.chg >= 0 ? "+" : ""}{eq.chg.toFixed(2)}</td>
+                <td style={{ ...s.td, textAlign: "right" }}><Pill val={eq.pct} /></td>
+                <td style={{ ...s.td, textAlign: "right", color: "#8899aa" }}>{fmtNum(eq.vol)}</td>
+                <td style={{ ...s.td, textAlign: "right", color: "#8899aa" }}>{fmtNum(eq.mktcap)}</td>
+                <td style={{ ...s.td, textAlign: "right", color: "#8899aa" }}>{eq.pe}x</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </div>
+      {selectedEquity && (
+        <div style={{ ...s.panel }}>
+          <div style={s.panelHead}>
+            <span style={s.panelTitle}>▸ {selectedEquity.ticker} — {selectedEquity.name.toUpperCase()}</span>
+            <span style={{ color: "#566a7f", fontSize: 10, cursor: "pointer" }} onClick={() => setSelectedEquity(null)}>✕ CLOSE</span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 1, padding: 8, flexShrink: 0 }}>
+            {[
+              ["LAST", `$${selectedEquity.price.toFixed(2)}`],
+              ["CHANGE", `${selectedEquity.chg >= 0 ? "+" : ""}${selectedEquity.chg.toFixed(2)}`],
+              ["MKT CAP", fmtNum(selectedEquity.mktcap)],
+              ["P/E RATIO", `${selectedEquity.pe}x`],
+              ["VOLUME", fmtNum(selectedEquity.vol)],
+              ["52W HI", `$${(selectedEquity.price * 1.31).toFixed(2)}`],
+              ["52W LO", `$${(selectedEquity.price * 0.67).toFixed(2)}`],
+              ["SECTOR", selectedEquity.sector],
+            ].map(([k, v]) => (
+              <div key={k} style={{ background: "#111820", border: "1px solid #1a2332", padding: "8px 10px", borderRadius: 3 }}>
+                <div style={{ color: "#566a7f", fontSize: 9, marginBottom: 4, letterSpacing: "0.08em" }}>{k}</div>
+                <div style={{ color: "#e8edf2", fontWeight: 700, fontSize: 13 }}>{v}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ flex: 1, padding: "4px 8px 8px" }}>
+            <div style={{ color: "#566a7f", fontSize: 9, letterSpacing: "0.08em", marginBottom: 4, paddingLeft: 4 }}>PRICE HISTORY (6M)</div>
+            <ResponsiveContainer width="100%" height="90%">
+              <AreaChart data={equityChart} margin={{ top: 4, right: 12, bottom: 4, left: 4 }}>
+                <defs>
+                  <linearGradient id="eqGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#00bfff" stopOpacity={0.3} />
+                    <stop offset="95%" stopColor="#00bfff" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1a2332" />
+                <XAxis dataKey="t" hide />
+                <YAxis tick={{ fill: "#566a7f", fontSize: 9 }} tickFormatter={v => `$${v}`} width={55} />
+                <Tooltip contentStyle={{ background: "#111820", border: "1px solid #1a2332", borderRadius: 4, fontSize: 11 }} formatter={v => [`$${v}`, selectedEquity.ticker]} />
+                <Area type="monotone" dataKey="v" stroke="#00bfff" strokeWidth={1.5} fill="url(#eqGrad)" dot={false} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const renderFXFI = () => (
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gridTemplateRows: "1fr 1fr", gap: 1, flex: 1, overflow: "hidden" }}>
+      <div style={{ ...s.panel }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ FX SPOT RATES</span></div>
+        <div style={{ overflowY: "auto", flex: 1 }}>
+          <table style={s.table}>
+            <thead><tr><th style={s.th}>PAIR</th><th style={s.th}>BID</th><th style={s.th}>ASK</th><th style={s.th}>SPREAD</th><th style={s.th}>CHG</th><th style={s.th}>%</th></tr></thead>
+            <tbody>{fx.map(f => (
+              <tr key={f.pair}>
+                <td style={{ ...s.td, color: "#f0a500", fontWeight: 700 }}>{f.pair}</td>
+                <td style={{ ...s.td, color: "#00e676" }}>{f.bid.toFixed(4)}</td>
+                <td style={{ ...s.td, color: "#ff4f6a" }}>{f.ask.toFixed(4)}</td>
+                <td style={{ ...s.td, color: "#566a7f" }}>{((f.ask - f.bid) * 10000).toFixed(1)} pips</td>
+                <td style={{ ...s.td, color: f.chg >= 0 ? "#00e676" : "#ff4f6a" }}>{f.chg >= 0 ? "+" : ""}{f.chg.toFixed(4)}</td>
+                <td style={s.td}><Pill val={f.pct} /></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </div>
+      <div style={{ ...s.panel }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ GOVERNMENT BONDS</span></div>
+        <div style={{ overflowY: "auto", flex: 1 }}>
+          <table style={s.table}>
+            <thead><tr><th style={s.th}>INSTRUMENT</th><th style={s.th}>YIELD</th><th style={s.th}>CHG (bps)</th><th style={s.th}>PRICE</th></tr></thead>
+            <tbody>{bonds.map(b => (
+              <tr key={b.name}>
+                <td style={{ ...s.td, color: "#f0a500", fontWeight: 700 }}>{b.name}</td>
+                <td style={{ ...s.td, color: "#e8edf2", fontWeight: 600 }}>{b.yield.toFixed(3)}%</td>
+                <td style={{ ...s.td, color: b.chg <= 0 ? "#00e676" : "#ff4f6a" }}>{b.chg >= 0 ? "+" : ""}{(b.chg * 100).toFixed(1)}</td>
+                <td style={{ ...s.td, color: "#8899aa" }}>{b.price.toFixed(2)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </div>
+      <div style={{ ...s.panel, gridColumn: "1 / 3" }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ YIELD CURVE — US TREASURIES (INTERACTIVE)</span></div>
+        <div style={{ flex: 1, padding: "4px 8px 8px" }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={YIELD_CURVE} margin={{ top: 8, right: 20, bottom: 4, left: 0 }}>
+              <defs>
+                <linearGradient id="yc2" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#00bfff" stopOpacity={0.25} />
+                  <stop offset="95%" stopColor="#00bfff" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1a2332" />
+              <XAxis dataKey="label" tick={{ fill: "#566a7f", fontSize: 10 }} />
+              <YAxis domain={[0, 6]} tick={{ fill: "#566a7f", fontSize: 10 }} tickFormatter={v => `${v}%`} />
+              <Tooltip contentStyle={{ background: "#111820", border: "1px solid #1a2332", borderRadius: 4, fontSize: 11 }} formatter={v => [`${v}%`, "Yield"]} />
+              <ReferenceLine y={4.434} stroke="#f0a500" strokeDasharray="4 4" label={{ value: "10Y", fill: "#f0a500", fontSize: 9 }} />
+              <Area type="monotone" dataKey="yield" stroke="#00bfff" strokeWidth={2} fill="url(#yc2)" dot={{ fill: "#00bfff", r: 4 }} />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderCrypto = () => (
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr", gap: 1, flex: 1, overflow: "hidden" }}>
+      <div style={{ ...s.panel }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ DIGITAL ASSETS — SPOT</span></div>
+        <div style={{ overflowY: "auto", flex: 1 }}>
+          {cryptos.map(c => (
+            <div key={c.ticker} style={{ padding: "12px 14px", borderBottom: "1px solid #0f1720", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <div style={{ color: "#f0a500", fontWeight: 700, fontSize: 13 }}>{c.ticker}</div>
+                <div style={{ color: "#566a7f", fontSize: 10 }}>{c.name}</div>
+              </div>
+              <div style={{ textAlign: "right" }}>
+                <div style={{ color: "#e8edf2", fontWeight: 700, fontSize: 14 }}>${c.price.toLocaleString()}</div>
+                <Pill val={c.pct} />
+              </div>
+              <div style={{ textAlign: "right" }}>
+                <div style={{ color: "#566a7f", fontSize: 9 }}>24H VOL</div>
+                <div style={{ color: "#8899aa", fontSize: 11 }}>${fmtNum(c.vol24h)}</div>
+              </div>
+            </div>
+          ))}
+          <div style={{ padding: 14 }}>
+            <div style={{ color: "#566a7f", fontSize: 10, marginBottom: 8 }}>CRYPTO MARKET CAP</div>
+            <div style={{ color: "#e8edf2", fontSize: 18, fontWeight: 700 }}>$2.43T</div>
+            <div style={{ color: "#00e676", fontSize: 11 }}>▲ +3.2% (24H)</div>
+            <div style={{ marginTop: 12, color: "#566a7f", fontSize: 10 }}>BTC DOMINANCE: <span style={{ color: "#f0a500" }}>52.4%</span></div>
+            <div style={{ color: "#566a7f", fontSize: 10, marginTop: 4 }}>FEAR & GREED: <span style={{ color: "#00e676", fontWeight: 700 }}>71 — GREED</span></div>
+          </div>
+        </div>
+      </div>
+      <div style={{ ...s.panel }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ BTC/USD — 6M CHART</span></div>
+        <div style={{ flex: 1, padding: "4px 8px 8px" }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={generateSeries(42000, 180, 0.015)} margin={{ top: 8, right: 12, bottom: 4, left: 8 }}>
+              <defs>
+                <linearGradient id="btcGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#f7931a" stopOpacity={0.35} />
+                  <stop offset="95%" stopColor="#f7931a" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1a2332" />
+              <XAxis dataKey="t" hide />
+              <YAxis tick={{ fill: "#566a7f", fontSize: 10 }} tickFormatter={v => `$${(v / 1000).toFixed(0)}k`} />
+              <Tooltip contentStyle={{ background: "#111820", border: "1px solid #1a2332", borderRadius: 4, fontSize: 11 }} formatter={v => [`$${v.toLocaleString()}`, "BTC"]} />
+              <Area type="monotone" dataKey="v" stroke="#f7931a" strokeWidth={2} fill="url(#btcGrad)" dot={false} />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderPortfolio = () => {
+    const PORT = [
+      { ticker: "AAPL", shares: 500, costBasis: 178.32, weight: 18.2 },
+      { ticker: "MSFT", shares: 300, costBasis: 389.14, weight: 21.4 },
+      { ticker: "NVDA", shares: 200, costBasis: 612.40, weight: 29.6 },
+      { ticker: "JPM",  shares: 800, costBasis: 188.20, weight: 13.5 },
+      { ticker: "META", shares: 150, costBasis: 467.30, weight: 13.0 },
+      { ticker: "TSLA", shares: 100, costBasis: 215.80, weight: 4.3 },
+    ];
+    const equityMap = Object.fromEntries(equities.map(e => [e.ticker, e]));
+    const metrics = [
+      ["TOTAL VALUE", "$5,912,438"],["DAY P&L", "+$124,832 (+2.16%)"],
+      ["TOTAL RETURN", "+$1,842,438 (+45.3%)"],["SHARPE RATIO", "1.84"],
+      ["PORTFOLIO β", "1.24"],["MAX DRAWDOWN", "-18.4%"],
+      ["95% VaR (1D)", "-$84,721"],["ALPHA (1Y)", "+6.2%"],
+    ];
+    return (
+      <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gridTemplateRows: "auto 1fr", gap: 1, flex: 1, overflow: "hidden" }}>
+        <div style={{ ...s.panel }}>
+          <div style={s.panelHead}><span style={s.panelTitle}>▸ PORTFOLIO HOLDINGS — MAIN BOOK</span></div>
+          <div style={{ overflowY: "auto", flex: 1 }}>
+            <table style={s.table}>
+              <thead><tr>
+                <th style={s.th}>TICKER</th><th style={s.th}>SHARES</th>
+                <th style={{ ...s.th, textAlign: "right" }}>COST</th>
+                <th style={{ ...s.th, textAlign: "right" }}>PRICE</th>
+                <th style={{ ...s.th, textAlign: "right" }}>MKT VALUE</th>
+                <th style={{ ...s.th, textAlign: "right" }}>UNREAL PNL</th>
+                <th style={{ ...s.th, textAlign: "right" }}>WEIGHT</th>
+              </tr></thead>
+              <tbody>{PORT.map(pos => {
+                const eq = equityMap[pos.ticker];
+                if (!eq) return null;
+                const mktVal = eq.price * pos.shares;
+                const pnl = (eq.price - pos.costBasis) * pos.shares;
+                const pnlPct = ((eq.price - pos.costBasis) / pos.costBasis) * 100;
+                return (
+                  <tr key={pos.ticker}>
+                    <td style={{ ...s.td, color: "#f0a500", fontWeight: 700 }}>{pos.ticker}</td>
+                    <td style={s.td}>{pos.shares.toLocaleString()}</td>
+                    <td style={{ ...s.td, textAlign: "right", color: "#8899aa" }}>${pos.costBasis.toFixed(2)}</td>
+                    <td style={{ ...s.td, textAlign: "right", color: "#e8edf2" }}>${eq.price.toFixed(2)}</td>
+                    <td style={{ ...s.td, textAlign: "right", color: "#e8edf2" }}>${fmtNum(mktVal)}</td>
+                    <td style={{ ...s.td, textAlign: "right", color: pnl >= 0 ? "#00e676" : "#ff4f6a", fontWeight: 600 }}>
+                      {pnl >= 0 ? "+" : ""}${fmtNum(Math.abs(pnl))} ({pnlPct >= 0 ? "+" : ""}{pnlPct.toFixed(1)}%)
+                    </td>
+                    <td style={{ ...s.td, textAlign: "right", color: "#8899aa" }}>{pos.weight}%</td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>
+        </div>
+        <div style={{ ...s.panel }}>
+          <div style={s.panelHead}><span style={s.panelTitle}>▸ RISK METRICS</span></div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1, padding: 8, flex: 1, alignContent: "start" }}>
+            {metrics.map(([k, v]) => (
+              <div key={k} style={{ background: "#111820", border: "1px solid #1a2332", padding: "10px 12px", borderRadius: 3 }}>
+                <div style={{ color: "#566a7f", fontSize: 9, letterSpacing: "0.06em", marginBottom: 4 }}>{k}</div>
+                <div style={{ color: v.includes("+") ? "#00e676" : v.includes("-") ? "#ff4f6a" : "#e8edf2", fontWeight: 700, fontSize: 12 }}>{v}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div style={{ ...s.panel, gridColumn: "1 / 3" }}>
+          <div style={s.panelHead}><span style={s.panelTitle}>▸ PORTFOLIO P&L — TRAILING 6M</span></div>
+          <div style={{ flex: 1, padding: "4px 8px 8px" }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={generateSeries(4800000, 180, 0.006)} margin={{ top: 8, right: 20, bottom: 4, left: 20 }}>
+                <defs>
+                  <linearGradient id="portGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#00e676" stopOpacity={0.25} />
+                    <stop offset="95%" stopColor="#00e676" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1a2332" />
+                <XAxis dataKey="t" hide />
+                <YAxis tick={{ fill: "#566a7f", fontSize: 10 }} tickFormatter={v => `$${(v / 1e6).toFixed(1)}M`} />
+                <Tooltip contentStyle={{ background: "#111820", border: "1px solid #1a2332", borderRadius: 4, fontSize: 11 }} formatter={v => [`$${v.toLocaleString()}`, "NAV"]} />
+                <Area type="monotone" dataKey="v" stroke="#00e676" strokeWidth={2} fill="url(#portGrad)" dot={false} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderMacro = () => {
+    const indicators = [
+      { name: "US GDP Growth", val: "2.1%", prev: "3.4%", trend: "NEG", freq: "Q" },
+      { name: "US CPI (YoY)", val: "3.4%", prev: "3.2%", trend: "NEG", freq: "M" },
+      { name: "Core PCE", val: "2.7%", prev: "2.8%", trend: "POS", freq: "M" },
+      { name: "Unemployment", val: "3.9%", prev: "3.7%", trend: "NEG", freq: "M" },
+      { name: "NFP (000s)", val: "+187K", prev: "+256K", trend: "NEG", freq: "M" },
+      { name: "Fed Funds Rate", val: "5.25-5.50%", prev: "5.25-5.50%", trend: "NEU", freq: "—" },
+      { name: "10Y Breakeven", val: "2.38%", prev: "2.31%", trend: "NEG", freq: "D" },
+      { name: "ISM Manuf.", val: "50.3", prev: "47.8", trend: "POS", freq: "M" },
+      { name: "US Retail Sales", val: "+0.7%", prev: "+0.9%", trend: "NEG", freq: "M" },
+      { name: "Consumer Conf.", val: "97.4", prev: "103.1", trend: "NEG", freq: "M" },
+      { name: "Durable Goods", val: "+0.2%", prev: "-6.1%", trend: "POS", freq: "M" },
+      { name: "Housing Starts", val: "1.32M", prev: "1.41M", trend: "NEG", freq: "M" },
+    ];
+    const events = [
+      { date: "MAR 20", event: "FOMC Meeting Decision", importance: "HIGH" },
+      { date: "MAR 22", event: "US CPI Release", importance: "HIGH" },
+      { date: "MAR 26", event: "GDP Final Q4", importance: "MED" },
+      { date: "APR 5", event: "NFP Jobs Report", importance: "HIGH" },
+      { date: "APR 10", event: "FOMC Minutes", importance: "MED" },
+      { date: "APR 11", event: "ECB Rate Decision", importance: "HIGH" },
+      { date: "APR 15", event: "US Retail Sales", importance: "MED" },
+      { date: "APR 30", event: "FOMC Meeting", importance: "HIGH" },
+    ];
+    return (
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 1, flex: 1, overflow: "hidden" }}>
+        <div style={{ ...s.panel, gridColumn: "1 / 3" }}>
+          <div style={s.panelHead}><span style={s.panelTitle}>▸ GLOBAL MACRO INDICATORS</span></div>
+          <div style={{ overflowY: "auto", flex: 1 }}>
+            <table style={s.table}>
+              <thead><tr>
+                <th style={s.th}>INDICATOR</th><th style={s.th}>CURRENT</th>
+                <th style={s.th}>PRIOR</th><th style={s.th}>TREND</th><th style={s.th}>FREQ</th>
+              </tr></thead>
+              <tbody>{indicators.map(ind => (
+                <tr key={ind.name}>
+                  <td style={{ ...s.td, color: "#c8cdd4" }}>{ind.name}</td>
+                  <td style={{ ...s.td, color: "#e8edf2", fontWeight: 700 }}>{ind.val}</td>
+                  <td style={{ ...s.td, color: "#566a7f" }}>{ind.prev}</td>
+                  <td style={s.td}>
+                    <span style={{ color: ind.trend === "POS" ? "#00e676" : ind.trend === "NEG" ? "#ff4f6a" : "#8899aa", fontSize: 9, fontWeight: 700, background: ind.trend === "POS" ? "rgba(0,230,118,0.1)" : ind.trend === "NEG" ? "rgba(255,79,106,0.1)" : "rgba(136,153,170,0.1)", padding: "2px 6px", borderRadius: 2 }}>
+                      {ind.trend === "POS" ? "▲ BEAT" : ind.trend === "NEG" ? "▼ MISS" : "● UNCH"}
+                    </span>
+                  </td>
+                  <td style={{ ...s.td, color: "#566a7f" }}>{ind.freq}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </div>
+        <div style={{ ...s.panel }}>
+          <div style={s.panelHead}><span style={s.panelTitle}>▸ ECONOMIC CALENDAR</span></div>
+          <div style={{ overflowY: "auto", flex: 1 }}>
+            {events.map((ev, i) => (
+              <div key={i} style={{ padding: "8px 12px", borderBottom: "1px solid #0f1720", display: "flex", gap: 10, alignItems: "center" }}>
+                <div style={{ color: "#f0a500", fontSize: 10, fontWeight: 700, minWidth: 48 }}>{ev.date}</div>
+                <div style={{ flex: 1, color: "#9aaabb", fontSize: 10 }}>{ev.event}</div>
+                <span style={{ fontSize: 9, padding: "2px 5px", borderRadius: 2, background: ev.importance === "HIGH" ? "rgba(255,79,106,0.15)" : "rgba(240,165,0,0.15)", color: ev.importance === "HIGH" ? "#ff4f6a" : "#f0a500" }}>{ev.importance}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderAI = () => (
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 340px", gap: 1, flex: 1, overflow: "hidden" }}>
+      <div style={{ ...s.panel }}>
+        <div style={s.panelHead}>
+          <span style={s.panelTitle}>▸ QUANTUM AI TERMINAL — FINANCIAL INTELLIGENCE ENGINE</span>
+          <span style={{ color: "#00e676", fontSize: 9, fontWeight: 700 }}>● CONNECTED</span>
+        </div>
+        <div ref={termRef} style={{ flex: 1, overflowY: "auto", padding: 12, fontFamily: "'JetBrains Mono', monospace" }}>
+          {cmdHistory.map((item, i) => (
+            <div key={i} style={{ marginBottom: 16 }}>
+              <div style={{ color: "#f0a500", fontSize: 11, marginBottom: 4 }}>
+                <span style={{ color: "#566a7f" }}>TERMINAL{">"} </span>{item.cmd}
+              </div>
+              <div style={{ color: "#8fb3d4", fontSize: 10.5, lineHeight: 1.7, whiteSpace: "pre-wrap", borderLeft: "2px solid #1a2332", paddingLeft: 10 }}>
+                {item.res}
+              </div>
+            </div>
+          ))}
+          {cmdLoading && (
+            <div style={{ color: "#566a7f", fontSize: 10, animation: "pulse 1s infinite" }}>
+              ◦ AI analyzing across 47 financial data sources...
+            </div>
+          )}
+        </div>
+      </div>
+      <div style={{ ...s.panel }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ AI QUICK COMMANDS</span></div>
+        <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 6, flex: 1, overflowY: "auto" }}>
+          {[
+            ["EQUITY AAPL", "Apple deep dive"],
+            ["EQUITY NVDA", "NVIDIA analysis"],
+            ["MACRO", "Macro environment"],
+            ["VAR", "Portfolio risk"],
+            ["SCREEN", "Factor screening"],
+            ["HELP", "All commands"],
+          ].map(([cmd, label]) => (
+            <button key={cmd} onClick={() => { setCmdInput(cmd); setTimeout(() => cmdRef.current?.focus(), 50); }}
+              style={{ background: "#111820", border: "1px solid #1a2332", color: "#8fb3d4", padding: "8px 12px", textAlign: "left", cursor: "pointer", borderRadius: 3, fontSize: 10, fontFamily: "'JetBrains Mono', monospace", transition: "all 0.1s" }}
+              onMouseEnter={e => { e.target.style.borderColor = "#f0a500"; e.target.style.color = "#f0a500"; }}
+              onMouseLeave={e => { e.target.style.borderColor = "#1a2332"; e.target.style.color = "#8fb3d4"; }}>
+              <span style={{ color: "#566a7f" }}>{">"} </span>{cmd} <span style={{ color: "#566a7f" }}>— {label}</span>
+            </button>
+          ))}
+          <div style={{ marginTop: 12, background: "#111820", border: "1px solid #1a2332", borderRadius: 3, padding: 12 }}>
+            <div style={{ color: "#f0a500", fontSize: 10, fontWeight: 700, marginBottom: 8 }}>AI MARKET ALERTS</div>
+            {["NVDA: Unusual options volume +340%", "BTC: Whale wallet movement $2.1B", "AAPL: Insider buying detected", "10Y: Yield curve steepening"].map((a, i) => (
+              <div key={i} style={{ color: "#8899aa", fontSize: 9.5, padding: "4px 0", borderBottom: "1px solid #0f1720" }}>
+                <span style={{ color: "#f0a500" }}>◆ </span>{a}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderNews = () => (
+    <div style={{ display: "grid", gridTemplateColumns: "1.8fr 1fr", gap: 1, flex: 1, overflow: "hidden" }}>
+      <div style={{ ...s.panel }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ GLOBAL FINANCIAL NEWSWIRE — LIVE</span></div>
+        <div style={{ overflowY: "auto", flex: 1 }}>
+          {NEWS_ITEMS.map((n, i) => (
+            <div key={i} style={{ padding: "10px 14px", borderBottom: "1px solid #0f1720", cursor: "pointer" }}
+              onMouseEnter={e => e.currentTarget.style.background = "#0f1720"}
+              onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
+              <div style={{ display: "flex", gap: 10, marginBottom: 5, alignItems: "center" }}>
+                <span style={{ color: "#566a7f", fontSize: 10 }}>{n.time}</span>
+                <span style={{ color: "#f0a500", fontSize: 10, fontWeight: 700 }}>{n.source}</span>
+                <span style={{ fontSize: 9, padding: "1px 6px", borderRadius: 2, fontWeight: 700, background: n.sentiment === "POS" ? "rgba(0,230,118,0.15)" : n.sentiment === "NEG" ? "rgba(255,79,106,0.15)" : "rgba(86,106,127,0.2)", color: n.sentiment === "POS" ? "#00e676" : n.sentiment === "NEG" ? "#ff4f6a" : "#8899aa" }}>{n.sentiment}</span>
+                <span style={{ fontSize: 9, padding: "1px 6px", borderRadius: 2, background: n.impact === "HIGH" ? "rgba(255,79,106,0.1)" : "rgba(240,165,0,0.1)", color: n.impact === "HIGH" ? "#ff4f6a" : "#f0a500" }}>{n.impact}</span>
+              </div>
+              <div style={{ color: "#c8cdd4", fontSize: 11, lineHeight: 1.5 }}>{n.headline}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div style={{ ...s.panel }}>
+        <div style={s.panelHead}><span style={s.panelTitle}>▸ SENTIMENT ANALYTICS</span></div>
+        <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+          {[
+            { name: "Equities", pos: 62, neg: 22, neu: 16 },
+            { name: "Fixed Income", pos: 41, neg: 38, neu: 21 },
+            { name: "FX / USD", pos: 55, neg: 30, neu: 15 },
+            { name: "Commodities", pos: 71, neg: 18, neu: 11 },
+            { name: "Crypto", pos: 68, neg: 21, neu: 11 },
+          ].map(s2 => (
+            <div key={s2.name}>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
+                <span style={{ color: "#8899aa", fontSize: 10 }}>{s2.name}</span>
+                <span style={{ color: "#00e676", fontSize: 10, fontWeight: 600 }}>{s2.pos}% bull</span>
+              </div>
+              <div style={{ display: "flex", height: 6, borderRadius: 3, overflow: "hidden", gap: 1 }}>
+                <div style={{ width: `${s2.pos}%`, background: "#00e676", opacity: 0.8 }} />
+                <div style={{ width: `${s2.neu}%`, background: "#566a7f", opacity: 0.6 }} />
+                <div style={{ width: `${s2.neg}%`, background: "#ff4f6a", opacity: 0.8 }} />
+              </div>
+            </div>
+          ))}
+          <div style={{ marginTop: 10, background: "#111820", border: "1px solid #1a2332", borderRadius: 3, padding: 10 }}>
+            <div style={{ color: "#f0a500", fontSize: 10, fontWeight: 700, marginBottom: 8 }}>TRENDING TOPICS</div>
+            {["Federal Reserve • Rate Policy", "AI Infrastructure • Capex", "China Trade • Tariffs", "Nvidia • Earnings", "Bitcoin ETF • Flows"].map((t, i) => (
+              <div key={i} style={{ color: "#8899aa", fontSize: 10, padding: "3px 0", borderBottom: "1px solid #0f1720" }}>
+                <span style={{ color: "#f0a500" }}>{i + 1}. </span>{t}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const tabContent = {
+    "MARKETS": renderMarkets,
+    "EQUITIES": renderEquities,
+    "FX / FI": renderFXFI,
+    "CRYPTO": renderCrypto,
+    "PORTFOLIO": renderPortfolio,
+    "MACRO": renderMacro,
+    "AI TERMINAL": renderAI,
+    "NEWS": renderNews,
+  };
+
+  return (
+    <div style={s.root}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700;800&display=swap');
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        ::-webkit-scrollbar { width: 4px; height: 4px; }
+        ::-webkit-scrollbar-track { background: #080c10; }
+        ::-webkit-scrollbar-thumb { background: #1a2332; border-radius: 2px; }
+        ::-webkit-scrollbar-thumb:hover { background: #2a3444; }
+        tr:hover td { background: rgba(255,255,255,0.015) !important; }
+        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+        @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+      `}</style>
+
+      {/* Top Bar */}
+      <div style={s.topBar}>
+        <span style={s.logo}>⬡ QUANTUM</span>
+        <span style={{ color: "#566a7f", fontSize: 10 }}>INSTITUTIONAL TERMINAL v4.2</span>
+        <div style={{ flex: 1 }} />
+        <div style={s.statusDot} />
+        <span style={{ color: "#00e676", fontSize: 10 }}>LIVE</span>
+        <span style={{ color: "#566a7f", fontSize: 10 }}>|</span>
+        <span style={{ color: "#566a7f", fontSize: 10 }}>
+          {tickerTime.toLocaleTimeString("en-US", { hour12: false })} EST
+        </span>
+        <span style={{ color: "#566a7f", fontSize: 10 }}>|</span>
+        <span style={{ color: "#566a7f", fontSize: 10 }}>0.3ms LATENCY</span>
+        <span style={{ color: "#566a7f", fontSize: 10 }}>|</span>
+        <span style={{ color: "#566a7f", fontSize: 10 }}>847 FEEDS</span>
+      </div>
+
+      {/* Ticker Bar */}
+      <div style={s.tickerBar}>
+        {indices.map(idx => (
+          <div key={idx.name} style={s.tickerItem}>
+            <span style={{ color: "#566a7f", fontSize: 10 }}>{idx.name}</span>
+            <span style={{ color: "#e8edf2", fontSize: 11, fontWeight: 600 }}>{idx.value.toLocaleString()}</span>
+            <Pill val={idx.pct} />
+          </div>
+        ))}
+        <div style={s.tickerItem}>
+          <span style={{ color: "#566a7f", fontSize: 10 }}>WTI</span>
+          <span style={{ color: "#e8edf2", fontSize: 11, fontWeight: 600 }}>82.41</span>
+          <span style={{ color: "#00e676", fontSize: 10 }}>▲ +0.84%</span>
+        </div>
+        <div style={s.tickerItem}>
+          <span style={{ color: "#566a7f", fontSize: 10 }}>GOLD</span>
+          <span style={{ color: "#e8edf2", fontSize: 11, fontWeight: 600 }}>2,318.40</span>
+          <span style={{ color: "#00e676", fontSize: 10 }}>▲ +0.53%</span>
+        </div>
+        <div style={s.tickerItem}>
+          <span style={{ color: "#566a7f", fontSize: 10 }}>BTC</span>
+          <span style={{ color: "#e8edf2", fontSize: 11, fontWeight: 600 }}>{cryptos[0]?.price.toLocaleString()}</span>
+          <Pill val={cryptos[0]?.pct || 0} />
+        </div>
+      </div>
+
+      {/* Tab Bar */}
+      <div style={s.tabBar}>
+        {TABS.map(t => (
+          <div key={t} style={s.tab(tab === t)} onClick={() => setTab(t)}>{t}</div>
+        ))}
+      </div>
+
+      {/* Main Content */}
+      <div style={s.main}>
+        {(tabContent[tab] || tabContent["MARKETS"])()}
+      </div>
+
+      {/* Command Bar */}
+      <div style={s.cmdBar}>
+        <span style={{ color: "#f0a500", fontSize: 11, fontWeight: 700 }}>TERMINAL{">"}</span>
+        <input ref={cmdRef} value={cmdInput} onChange={e => setCmdInput(e.target.value)}
+          onKeyDown={e => e.key === "Enter" && handleCmd()}
+          placeholder="Enter command: EQUITY AAPL | MACRO | VAR | SCREEN | HELP"
+          style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: "#e8edf2", fontSize: 11, fontFamily: "'JetBrains Mono', monospace", caretColor: "#f0a500" }} />
+        <button onClick={handleCmd} style={{ background: "#f0a500", border: "none", color: "#080c10", padding: "4px 14px", cursor: "pointer", fontSize: 10, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", borderRadius: 2 }}>EXECUTE</button>
+        {cmdLoading && <span style={{ color: "#566a7f", fontSize: 10, animation: "pulse 1s infinite" }}>PROCESSING...</span>}
+      </div>
+    </div>
+  );
+}
